@@ -7,6 +7,20 @@ $python3 -m venv venv
 $pip install -r requirements.txt
 ```
 
+Optional: install a `stl-cli` command on your PATH. Set `ROOT` to the clone directory (after `cd <repository>`, that is the current directory):
+
+```bash
+ROOT="$(pwd)"
+mkdir -p ~/.local/bin
+cat > ~/.local/bin/stl-cli <<EOF
+#!/bin/sh
+exec "$ROOT/venv/bin/python" "$ROOT/src/stl-cli" "\$@"
+EOF
+chmod +x ~/.local/bin/stl-cli
+```
+
+`~/.local/bin` must be on `PATH`. After that, run `stl-cli` from any directory.
+
 # Run
 ```bash
 $python src/stl-cli/ -h
