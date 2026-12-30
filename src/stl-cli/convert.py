@@ -1,7 +1,13 @@
+import base64
+import gzip
+import json
+import re
+import struct
 import zipfile
 from collections import defaultdict
 from pathlib import Path
 
+import numpy as np
 import trimesh
 from lxml import etree
 
@@ -55,6 +61,94 @@ def convert_3mf(infilename, outfilename, verbose: bool = False) -> bool:
         if outfilename.exists():
             outfilename.unlink()
         return False
+
+
+def convert_ags(infilename, outfilename, verbose: bool = False) -> bool:
+    infilename = Path(infilename)
+    outfilename = Path(outfilename)
+    try:
+        if verbose:
+            logger.info("convert_ags", infilename=str(infilename), outfilename=str(outfilename))
+
+        document = json.loads(infilename.read_bytes().decode("utf-8-sig"))
+        _warn_ags_features(infilename, document)
+        vertices, faces = _read_ags_mesh(document)
+        # Runebrace stores the mesh Y-up; rotate to Z-up to match the STL exports.
+        vertices = np.column_stack((vertices[:, 0], -vertices[:, 2], vertices[:, 1]))
+
+        mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
+        if mesh.is_empty or len(mesh.faces) == 0:
+            raise ValueError("no mesh geometry in ags")
+
+        outfilename.parent.mkdir(parents=True, exist_ok=True)
+        mesh.export(str(outfilename), file_type="stl")
+        if verbose:
+            logger.info("convert_ags_done", faces=int(len(mesh.faces)), outfilename=str(outfilename))
+        return True
+    except Exception:
+        logger.exception("convert_ags_failed")
+        if outfilename.exists():
+            outfilename.unlink()
+        return False
+
+
+def _warn_ags_features(path: Path, document: dict) -> None:
+    version = document.get("Version")
+    if version != "1.7":
+        logger.warning("ags_untested_version", path=str(path), version=version)
+    if document.get("IsHollowed") or document.get("IsProceduralHollow") or document.get("Holes"):
+        logger.warning("ags_hollowed_or_drilled", path=str(path))
+    scales = (document.get("ModelScalePercent", 100), document.get("MasterScalePercent", 100))
+    if any(scale != 100 for scale in scales):
+        logger.warning("ags_scaled_model", path=str(path), scales=scales)
+
+
+def _read_ags_mesh(document: dict):
+    """Decode the mesh stored apart from the supports.
+
+    Layout, little-endian: uint32 vertex count, float32 xyz per vertex,
+    uint32 index count, uint32 per index, uint32 normal count, float32 xyz per normal.
+    """
+    payload = document.get("ModifiedMeshDataBase64Gz")
+    if not payload:
+        raise ValueError("ags file has no mesh data")
+    data = gzip.decompress(base64.b64decode(payload))
+
+    offset = 0
+
+    def read_count():
+        nonlocal offset
+        if offset + 4 > len(data):
+            raise ValueError("ags mesh data is truncated")
+        count = struct.unpack_from("<I", data, offset)[0]
+        offset += 4
+        return count
+
+    def read_block(size):
+        nonlocal offset
+        if offset + size > len(data):
+            raise ValueError("ags mesh data is truncated")
+        block = data[offset:offset + size]
+        offset += size
+        return block
+
+    vertex_count = read_count()
+    vertices = np.frombuffer(read_block(vertex_count * 12), dtype="<f4").reshape(-1, 3)
+    index_count = read_count()
+    if index_count % 3:
+        raise ValueError("ags index count is not a multiple of 3")
+    faces = np.frombuffer(read_block(index_count * 4), dtype="<u4").reshape(-1, 3)
+    normal_count = read_count()
+    read_block(normal_count * 12)
+    if offset != len(data):
+        raise ValueError("ags mesh data has unexpected trailing bytes")
+    if vertex_count == 0 or index_count == 0:
+        raise ValueError("no mesh geometry in ags")
+    if int(faces.max()) >= vertex_count:
+        raise ValueError("ags mesh index is out of range")
+    if not np.isfinite(vertices).all():
+        raise ValueError("ags mesh has a non-finite coordinate")
+    return vertices.astype(np.float64), faces.astype(np.int64)
 
 
 def _load_mesh(path: Path) -> trimesh.Trimesh:
@@ -223,4 +317,14 @@ def _find_member(archive: zipfile.ZipFile, lowercase_name: str):
 # suffix -> converter(infilename, outfilename, verbose=False) -> bool
 CONVERTERS = {
     ".3mf": convert_3mf,
+    ".ags": convert_ags,
 }
+
+
+def stl_path(path):
+    """Where a converted file's STL goes."""
+    path = Path(path)
+    stem = path.stem
+    if path.suffix.lower() == ".ags":
+        stem = re.sub(r"\s*\(supported\)", "", stem, flags=re.IGNORECASE)
+    return path.with_name(f"{stem}.stl")

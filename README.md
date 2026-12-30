@@ -12,7 +12,7 @@ $pip install -r requirements.txt
 $python src/stl-cli/ -h
 usage: stl-cli [-h] [-i INPUT] [-o OUTPUT] [-d DECIMATE] [-v] [-c] [-y] [-r]
 
-Convert 3MF files to STL, then decimate and remove metadata
+Convert 3MF and AGS files to STL, then decimate and remove metadata
 
 options:
   -h, --help            show this help message and exit
@@ -38,7 +38,8 @@ $python src/stl-cli/ -y -d 0.5 -i input/
 $python src/stl-cli/ -y -c -i input/ -o output/
     # will clean (remove stl metadata) models in input/ folder and save them to output/ folder
 $python src/stl-cli/ -y -i input/ -o output/
-    # will convert any .3mf files to .stl, then process the meshes
+    # will convert any .3mf and .ags files to .stl, then process the meshes
+    # "X (Supported).ags" is written as "X.stl", without the supports
 ```
 
 # Convert .obj to .stl

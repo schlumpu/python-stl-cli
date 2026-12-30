@@ -8,7 +8,7 @@ from alive_progress import alive_bar
 
 from process import decimate, clean, repair
 from solidify import make_solid
-from convert import CONVERTERS
+from convert import CONVERTERS, stl_path
 from logger import logger
 from args import args
 
@@ -25,7 +25,10 @@ def find_inputs(root):
 
     paths, claimed = [], set()
     for path in found:
-        target = path.with_suffix("")
+        if path.suffix.lower() == ".stl":
+            target = path.with_suffix("")
+        else:
+            target = stl_path(path).with_suffix("")
         if path.suffix.lower() in CONVERTERS and target in claimed:
             logger.warning("skip_duplicate_output", path=str(path))
             continue
@@ -49,7 +52,7 @@ with alive_bar(len(pathlist), enrich_print=False, length=columns, spinner=None, 
             else:
                 outputpath = Path(str(inputpath).replace(args.input, args.output, 1))
             if converter:
-                outputpath = outputpath.with_suffix('.stl')
+                outputpath = outputpath.with_name(stl_path(sourcepath).name)
 
             needs_confirm = inputpath == outputpath or (
                 converter and outputpath.exists()
