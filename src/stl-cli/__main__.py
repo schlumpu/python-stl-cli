@@ -9,8 +9,11 @@ from alive_progress import alive_bar
 from process import decimate, clean, repair
 from solidify import make_solid
 from convert import CONVERTERS, stl_path
-from logger import logger
+from supports import remove_supports
+from logger import logger, configure_logging
 from args import args
+
+configure_logging(args.verbose)
 
 if args.verbose:
     logger.info('arguments', args=vars(args))
@@ -72,6 +75,14 @@ with alive_bar(len(pathlist), enrich_print=False, length=columns, spinner=None, 
                 if not converter(sourcepath, converted, verbose=args.verbose):
                     continue
                 inputpath = converted
+
+            if args.remove_supports:
+                if tmp is None:
+                    tmp = tempfile.TemporaryDirectory()
+                stripped = Path(tmp.name) / 'unsupported.stl'
+                if not remove_supports(inputpath, stripped, verbose=args.verbose):
+                    continue
+                inputpath = stripped
 
             if args.max_file_size:
                 size_mb = os.path.getsize(inputpath) / (1024 * 1024)

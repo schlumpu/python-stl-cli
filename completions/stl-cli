@@ -1,0 +1,22 @@
+# bash completion for stl-cli
+_stl_cli() {
+  local cur prev
+  COMPREPLY=()
+  cur="${COMP_WORDS[COMP_CWORD]}"
+  prev="${COMP_WORDS[COMP_CWORD-1]}"
+
+  case "$prev" in
+    -i|--input|-o|--output)
+      COMPREPLY=( $(compgen -d -- "$cur") )
+      return
+      ;;
+    -d|--decimate|-m|--max-file-size)
+      return
+      ;;
+  esac
+
+  if [[ "$cur" == -* ]]; then
+    COMPREPLY=( $(compgen -W "-h --help -i --input -o --output -d --decimate -v --verbose -c --clean -y --overwrite -r --repair --remove-supports -s --make-solid -m --max-file-size" -- "$cur") )
+  fi
+}
+complete -F _stl_cli stl-cli

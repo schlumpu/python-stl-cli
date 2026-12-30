@@ -21,10 +21,20 @@ chmod +x ~/.local/bin/stl-cli
 
 `~/.local/bin` must be on `PATH`. After that, run `stl-cli` from any directory.
 
+Optional: enable bash tab completion for `stl-cli` flags. bash-completion must be enabled in the shell (Ubuntu's default `~/.bashrc` already loads it):
+
+```bash
+mkdir -p ~/.local/share/bash-completion/completions
+cp completions/stl-cli ~/.local/share/bash-completion/completions/stl-cli
+```
+
+Open a new terminal, or source that file, then `stl-cli --re<Tab>` completes to `--remove-supports`. `-i` and `-o` complete directory names.
+
 # Run
 ```bash
 $python src/stl-cli/ -h
 usage: stl-cli [-h] [-i INPUT] [-o OUTPUT] [-d DECIMATE] [-v] [-c] [-y] [-r]
+               [--remove-supports] [-s] [-m MAX_FILE_SIZE]
 
 Convert 3MF and AGS files to STL, then decimate and remove metadata
 
@@ -33,13 +43,22 @@ options:
   -i INPUT, --input INPUT
                         input folder; if ommitted, current directory
   -o OUTPUT, --output OUTPUT
-                        output folder; if same as input, will overwrite files; if ommitted, will use input folder
+                        output folder; if same as input, will overwrite files;
+                        if ommitted, will use input folder
   -d DECIMATE, --decimate DECIMATE
                         decimate factor, from 0 to 1, 0 means no decimation
   -v, --verbose         display verbose logs
   -c, --clean           remove metadata
-  -y, --overwrite       confirm inplace processing; if not set, will prompt for confirmation
+  -y, --overwrite       confirm inplace processing; if not set, will prompt
+                        for confirmation
   -r, --repair          repair (remove supports, experimental)
+  --remove-supports     keep only the largest connected shell and drop it to
+                        z=0
+  -s, --make-solid      make solid (MeshMixer-style); value is voxel size, 0
+                        disables stage
+  -m MAX_FILE_SIZE, --max-file-size MAX_FILE_SIZE
+                        attempt to reduce file size to provided value (in MB);
+                        will overwrite decimate value
 
 ```
 
@@ -54,6 +73,9 @@ $python src/stl-cli/ -y -c -i input/ -o output/
 $python src/stl-cli/ -y -i input/ -o output/
     # will convert any .3mf and .ags files to .stl, then process the meshes
     # "X (Supported).ags" is written as "X.stl", without the supports
+$python src/stl-cli/ -y --remove-supports -i input/ -o output/
+    # keeps only the largest connected shell (the model) and drops it to z=0
+    # use -o so the original supported files are left in place
 ```
 
 # Convert .obj to .stl
