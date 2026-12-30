@@ -40,3 +40,7 @@ typing_extensions==4.15.0
 urllib3==2.5.0
 vtk==9.3.1
 wcwidth==0.2.13
+trimesh==5.2.6
+lxml==6.2.1
+networkx==3.4.2
+manifold3d==4.0.0
