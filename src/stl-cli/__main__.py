@@ -8,7 +8,7 @@ from alive_progress import alive_bar
 
 from process import decimate, clean, repair
 from solidify import make_solid
-from convert import CONVERTERS, stl_path
+from convert import CONVERTERS, output_names
 from supports import remove_supports
 from logger import logger, configure_logging
 from args import args
@@ -28,16 +28,59 @@ def find_inputs(root):
 
     paths, claimed = [], set()
     for path in found:
-        if path.suffix.lower() == ".stl":
-            target = path.with_suffix("")
-        else:
-            target = stl_path(path).with_suffix("")
-        if path.suffix.lower() in CONVERTERS and target in claimed:
+        targets = [
+            (path.parent / name).with_suffix("")
+            for name in output_names(path)
+        ]
+        if path.suffix.lower() in CONVERTERS and any(target in claimed for target in targets):
             logger.warning("skip_duplicate_output", path=str(path))
             continue
-        claimed.add(target)
+        claimed.update(targets)
         paths.append(path)
     return paths
+
+
+def mapped_output(sourcepath, name):
+    if args.input == '.':
+        mapped = Path.joinpath(Path(args.output), sourcepath)
+    else:
+        mapped = Path(str(sourcepath).replace(args.input, args.output, 1))
+    return mapped.with_name(name)
+
+
+def process_model(inputpath, outputpath, tmp):
+    Path(outputpath.parents[0]).mkdir(parents=True, exist_ok=True)
+    if args.remove_supports:
+        stripped = Path(tmp.name) / f'{outputpath.stem}_unsupported.stl'
+        if not remove_supports(inputpath, stripped, verbose=args.verbose):
+            return
+        inputpath = stripped
+
+    if args.max_file_size:
+        size_mb = os.path.getsize(inputpath) / (1024 * 1024)
+        if args.max_file_size < size_mb:
+            args.decimate = 1 - (args.max_file_size / size_mb)
+        else:
+            args.decimate = 0
+    if args.decimate is not None:
+        decimate(
+            inputpath,
+            outputpath,
+            decimate_factor=args.decimate,
+            verbose=args.verbose
+        )
+    if args.clean:
+        clean(outputpath, verbose=args.verbose)
+
+    if args.repair:
+        repair(inputpath, outputpath, verbose=args.verbose)
+
+    if args.make_solid:
+        make_solid(
+            inputpath,
+            outputpath,
+            verbose=args.verbose
+        )
 
 
 input_root = Path(f'{args.input}')
@@ -50,65 +93,37 @@ with alive_bar(len(pathlist), enrich_print=False, length=columns, spinner=None, 
         sourcepath = inputpath
         converter = CONVERTERS.get(sourcepath.suffix.lower())
         try:
-            if args.input == '.':
-                outputpath = Path.joinpath(Path(args.output), inputpath)
-            else:
-                outputpath = Path(str(inputpath).replace(args.input, args.output, 1))
-            if converter:
-                outputpath = outputpath.with_name(stl_path(sourcepath).name)
+            names = output_names(sourcepath)
+            outputpaths = [mapped_output(sourcepath, name) for name in names]
 
-            needs_confirm = inputpath == outputpath or (
-                converter and outputpath.exists()
+            existing = [path for path in outputpaths if path.exists()]
+            needs_confirm = (not converter and sourcepath == outputpaths[0]) or (
+                converter and existing
             )
             if needs_confirm and not args.overwrite:
-                sys.stdout.write(f'confirm overwrite {outputpath} [y/N]')
+                listed = ', '.join(str(path) for path in (existing or outputpaths))
+                sys.stdout.write(f'confirm overwrite {listed} [y/N]')
                 choice = input().lower()
                 if choice != 'y':
                     continue
 
             bar.text(f'{sourcepath}')
 
-            Path(outputpath.parents[0]).mkdir(parents=True, exist_ok=True)
             if converter:
                 tmp = tempfile.TemporaryDirectory()
-                converted = Path(tmp.name) / f'{sourcepath.stem}.stl'
-                if not converter(sourcepath, converted, verbose=args.verbose):
-                    continue
-                inputpath = converted
-
-            if args.remove_supports:
-                if tmp is None:
-                    tmp = tempfile.TemporaryDirectory()
-                stripped = Path(tmp.name) / 'unsupported.stl'
-                if not remove_supports(inputpath, stripped, verbose=args.verbose):
-                    continue
-                inputpath = stripped
-
-            if args.max_file_size:
-                size_mb = os.path.getsize(inputpath) / (1024 * 1024)
-                if args.max_file_size < size_mb:
-                    args.decimate = 1 - (args.max_file_size / size_mb)
+                if sourcepath.suffix.lower() == '.lys':
+                    converted = converter(sourcepath, tmp.name, verbose=args.verbose)
                 else:
-                    args.decimate = 0
-            if args.decimate is not None:
-                decimate(
-                    inputpath, 
-                    outputpath, 
-                    decimate_factor=args.decimate, 
-                    verbose=args.verbose
-                )
-            if args.clean:
-                clean(outputpath, verbose=args.verbose)
-
-            if args.repair:
-                repair(inputpath, outputpath, verbose=args.verbose)
-
-            if args.make_solid:
-                make_solid(
-                    inputpath,
-                    outputpath,
-                    verbose=args.verbose
-                )
+                    dest = Path(tmp.name) / names[0]
+                    converted = converter(sourcepath, dest, verbose=args.verbose)
+                if not converted:
+                    continue
+                for meshpath, outputpath in zip(converted, outputpaths):
+                    process_model(meshpath, outputpath, tmp)
+            else:
+                if args.remove_supports and tmp is None:
+                    tmp = tempfile.TemporaryDirectory()
+                process_model(sourcepath, outputpaths[0], tmp)
         finally:
             if tmp is not None:
                 tmp.cleanup()

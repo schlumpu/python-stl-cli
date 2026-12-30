@@ -1,5 +1,6 @@
 import base64
 import gzip
+import hashlib
 import json
 import re
 import struct
@@ -34,7 +35,7 @@ def is_3mf(path) -> bool:
     return _MODEL_REL in rels
 
 
-def convert_3mf(infilename, outfilename, verbose: bool = False) -> bool:
+def convert_3mf(infilename, outfilename, verbose: bool = False) -> list:
     infilename = Path(infilename)
     outfilename = Path(outfilename)
     try:
@@ -55,15 +56,15 @@ def convert_3mf(infilename, outfilename, verbose: bool = False) -> bool:
         mesh.export(str(outfilename), file_type="stl")
         if verbose:
             logger.info("convert_3mf_done", faces=int(len(mesh.faces)), outfilename=str(outfilename))
-        return True
+        return [outfilename]
     except Exception:
         logger.exception("convert_3mf_failed")
         if outfilename.exists():
             outfilename.unlink()
-        return False
+        return []
 
 
-def convert_ags(infilename, outfilename, verbose: bool = False) -> bool:
+def convert_ags(infilename, outfilename, verbose: bool = False) -> list:
     infilename = Path(infilename)
     outfilename = Path(outfilename)
     try:
@@ -84,12 +85,154 @@ def convert_ags(infilename, outfilename, verbose: bool = False) -> bool:
         mesh.export(str(outfilename), file_type="stl")
         if verbose:
             logger.info("convert_ags_done", faces=int(len(mesh.faces)), outfilename=str(outfilename))
-        return True
+        return [outfilename]
     except Exception:
         logger.exception("convert_ags_failed")
         if outfilename.exists():
             outfilename.unlink()
+        return []
+
+
+_LYS_HEADER = struct.Struct("<5I")
+_LYS_VERSION = "3.1.0"
+
+
+def convert_lys(infilename, outdir, verbose: bool = False) -> list:
+    infilename = Path(infilename)
+    outdir = Path(outdir)
+    written = []
+    try:
+        if verbose:
+            logger.info("convert_lys", infilename=str(infilename), outdir=str(outdir))
+
+        data = infilename.read_bytes()
+        meshes = _lys_mesh_entries(data, infilename)
+        names = _lys_output_names(infilename, len(meshes))
+        outdir.mkdir(parents=True, exist_ok=True)
+
+        for entry, name in zip(meshes, names):
+            vertices, faces = _read_lys_mesh(data, entry)
+            mesh = trimesh.Trimesh(vertices=vertices, faces=faces, process=False)
+            if mesh.is_empty or len(mesh.faces) == 0:
+                raise ValueError(f"no mesh geometry in {entry['name']}")
+            outfilename = outdir / name
+            mesh.export(str(outfilename), file_type="stl")
+            written.append(outfilename)
+            if verbose:
+                logger.info(
+                    "convert_lys_mesh",
+                    name=entry["name"],
+                    faces=int(len(faces)),
+                    outfilename=str(outfilename),
+                )
+        if verbose:
+            logger.info("convert_lys_done", meshes=len(written), infilename=str(infilename))
+        return written
+    except Exception:
+        logger.exception("convert_lys_failed", path=str(infilename))
+        for path in written:
+            if path.exists():
+                path.unlink()
+        return []
+
+
+def _lys_output_names(path: Path, mesh_count: int) -> list:
+    stem = path.stem
+    if mesh_count <= 1:
+        return [f"{stem}.stl"]
+    return [f"{stem}_{index}.stl" for index in range(1, mesh_count + 1)]
+
+
+def _lys_mesh_entries(data: bytes, path: Path) -> list:
+    if len(data) < 16:
+        raise ValueError(f"truncated lys header: {path}")
+    _pickle_size, header_size, _payload_size, json_size = struct.unpack_from("<4I", data)
+    json_end = 16 + json_size
+    if json_end > len(data):
+        raise ValueError(f"truncated lys index: {path}")
+    try:
+        header = json.loads(data[16:json_end])
+    except json.JSONDecodeError as exc:
+        raise ValueError(f"invalid lys index: {path}") from exc
+
+    version = header.get("version")
+    if version != _LYS_VERSION:
+        logger.warning("lys_untested_version", path=str(path), version=version)
+
+    files = header.get("mangoFiles")
+    if not isinstance(files, dict):
+        raise ValueError(f"lys file has no mangoFiles index: {path}")
+
+    base = 8 + header_size
+    meshes = []
+    for name, info in files.items():
+        if not _is_lys_mesh_name(name):
+            continue
+        if not isinstance(info, dict) or "offset" not in info or "size" not in info:
+            raise ValueError(f"lys mesh entry is incomplete: {name}")
+        size = int(info["size"])
+        offset = base + int(info["offset"])
+        if size < _LYS_HEADER.size or offset < 0 or offset + size > len(data):
+            raise ValueError(f"lys mesh is truncated: {name}")
+        integrity = info.get("integrity") or {}
+        meshes.append({
+            "name": name,
+            "offset": offset,
+            "size": size,
+            "hash": integrity.get("hash"),
+            "algorithm": integrity.get("algorithm"),
+        })
+    if not meshes:
+        raise ValueError(f"no mesh geometry in lys: {path}")
+    return meshes
+
+
+def _is_lys_mesh_name(name: str) -> bool:
+    lower = name.replace("\\", "/").rsplit("/", 1)[-1].lower()
+    if not lower.endswith(".bin"):
         return False
+    if lower == "scene.bin" or lower.endswith("_islands.bin"):
+        return False
+    return True
+
+
+def _read_lys_mesh(data: bytes, entry: dict):
+    blob = data[entry["offset"]:entry["offset"] + entry["size"]]
+    if len(blob) != entry["size"]:
+        raise ValueError(f"lys mesh is truncated: {entry['name']}")
+    algorithm = (entry.get("algorithm") or "SHA256").upper()
+    expected = entry.get("hash")
+    if expected:
+        if algorithm != "SHA256":
+            raise ValueError(f"unsupported lys hash algorithm: {algorithm}")
+        digest = hashlib.sha256(blob).hexdigest()
+        if digest != expected.lower():
+            raise ValueError(f"lys mesh checksum mismatch: {entry['name']}")
+
+    magic_a, magic_b, index_count, float_count, magic_c = _LYS_HEADER.unpack_from(blob)
+    if (magic_a, magic_b, magic_c) != (2, 12, 0):
+        raise ValueError(f"unexpected lys mesh header: {entry['name']}")
+    if index_count % 3 or float_count % 3:
+        raise ValueError(f"lys mesh counts are not multiples of 3: {entry['name']}")
+    expected_size = _LYS_HEADER.size + index_count * 4 + float_count * 4
+    if expected_size != len(blob):
+        raise ValueError(f"lys mesh size does not match its header: {entry['name']}")
+
+    faces = np.frombuffer(blob, dtype="<u4", count=index_count, offset=_LYS_HEADER.size)
+    faces = faces.reshape(-1, 3).astype(np.int64)
+    vertices = np.frombuffer(
+        blob,
+        dtype="<f4",
+        count=float_count,
+        offset=_LYS_HEADER.size + index_count * 4,
+    ).reshape(-1, 3).astype(np.float64)
+    if len(faces) == 0 or len(vertices) == 0:
+        raise ValueError(f"no mesh geometry in {entry['name']}")
+    if int(faces.max()) >= len(vertices):
+        raise ValueError(f"lys mesh index is out of range: {entry['name']}")
+    if not np.isfinite(vertices).all():
+        raise ValueError(f"lys mesh has a non-finite coordinate: {entry['name']}")
+    return vertices, faces
 
 
 def _warn_ags_features(path: Path, document: dict) -> None:
@@ -314,10 +457,11 @@ def _find_member(archive: zipfile.ZipFile, lowercase_name: str):
     return None
 
 
-# suffix -> converter(infilename, outfilename, verbose=False) -> bool
+# suffix -> converter. 3mf/ags write one STL; lys writes one or more into outdir.
 CONVERTERS = {
     ".3mf": convert_3mf,
     ".ags": convert_ags,
+    ".lys": convert_lys,
 }
 
 
@@ -328,3 +472,20 @@ def stl_path(path):
     if path.suffix.lower() == ".ags":
         stem = re.sub(r"\s*\(supported\)", "", stem, flags=re.IGNORECASE)
     return path.with_name(f"{stem}.stl")
+
+
+def output_names(path):
+    """STL file names this input will produce."""
+    path = Path(path)
+    suffix = path.suffix.lower()
+    if suffix == ".stl":
+        return [path.name]
+    if suffix == ".lys":
+        try:
+            meshes = _lys_mesh_entries(path.read_bytes(), path)
+            return _lys_output_names(path, len(meshes))
+        except Exception:
+            return [f"{path.stem}.stl"]
+    if suffix in CONVERTERS:
+        return [stl_path(path).name]
+    return [path.name]
