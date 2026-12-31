@@ -3,7 +3,7 @@ import argparse
 
 parser = argparse.ArgumentParser(
     prog='stl-cli',
-    description='Convert 3MF, AGS and LYS files to STL, then decimate and remove metadata',
+    description='Convert 3MF, AGS, LYS and OBJ files to STL, then decimate and remove metadata',
     epilog=''
 )
 parser.add_argument('-i', '--input', default='.', 

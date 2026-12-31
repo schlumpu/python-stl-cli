@@ -64,6 +64,39 @@ def convert_3mf(infilename, outfilename, verbose: bool = False) -> list:
         return []
 
 
+def convert_obj(infilename, outfilename, verbose: bool = False) -> list:
+    infilename = Path(infilename)
+    outfilename = Path(outfilename)
+    try:
+        if verbose:
+            logger.info("convert_obj", infilename=str(infilename), outfilename=str(outfilename))
+
+        mesh = trimesh.load(
+            str(infilename),
+            file_type="obj",
+            force="mesh",
+            process=False,
+            skip_materials=True,
+        )
+        if isinstance(mesh, trimesh.Scene):
+            mesh = mesh.to_geometry()
+        if mesh is None or mesh.is_empty or len(mesh.faces) == 0:
+            raise ValueError("no mesh geometry in obj")
+        if not np.isfinite(mesh.vertices).all():
+            raise ValueError("obj mesh has a non-finite coordinate")
+
+        outfilename.parent.mkdir(parents=True, exist_ok=True)
+        mesh.export(str(outfilename), file_type="stl")
+        if verbose:
+            logger.info("convert_obj_done", faces=int(len(mesh.faces)), outfilename=str(outfilename))
+        return [outfilename]
+    except Exception:
+        logger.exception("convert_obj_failed", path=str(infilename))
+        if outfilename.exists():
+            outfilename.unlink()
+        return []
+
+
 def convert_ags(infilename, outfilename, verbose: bool = False) -> list:
     infilename = Path(infilename)
     outfilename = Path(outfilename)
@@ -457,11 +490,12 @@ def _find_member(archive: zipfile.ZipFile, lowercase_name: str):
     return None
 
 
-# suffix -> converter. 3mf/ags write one STL; lys writes one or more into outdir.
+# suffix -> converter. 3mf/ags/obj write one STL; lys writes one or more into outdir.
 CONVERTERS = {
     ".3mf": convert_3mf,
     ".ags": convert_ags,
     ".lys": convert_lys,
+    ".obj": convert_obj,
 }
 
 

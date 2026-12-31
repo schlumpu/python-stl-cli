@@ -36,7 +36,7 @@ $python src/stl-cli/ -h
 usage: stl-cli [-h] [-i INPUT] [-o OUTPUT] [-d DECIMATE] [-v] [-c] [-y] [-r]
                [--remove-supports] [-s] [-m MAX_FILE_SIZE]
 
-Convert 3MF, AGS and LYS files to STL, then decimate and remove metadata
+Convert 3MF, AGS, LYS and OBJ files to STL, then decimate and remove metadata
 
 options:
   -h, --help            show this help message and exit
@@ -71,9 +71,10 @@ $python src/stl-cli/ -y -d 0.5 -i input/
 $python src/stl-cli/ -y -c -i input/ -o output/
     # will clean (remove stl metadata) models in input/ folder and save them to output/ folder
 $python src/stl-cli/ -y -i input/ -o output/
-    # will convert any .3mf, .ags and .lys files to .stl, then process the meshes
+    # will convert any .3mf, .ags, .lys and .obj files to .stl, then process the meshes
     # "X (Supported).ags" is written as "X.stl", without the supports
     # "X.lys" is written as "X.stl", or "X_1.stl", "X_2.stl", ... when the file holds several models
+    # "X.obj" is written as "X.stl"
 $python src/stl-cli/ -y --remove-supports -i input/ -o output/
     # keeps only the largest connected shell (the model) and drops it to z=0
     # use -o so the original supported files are left in place
@@ -81,16 +82,7 @@ $python src/stl-cli/ -y --remove-supports -i input/ -o output/
 
 `.lys` conversion extracts the stored model meshes and leaves the supports behind. Scale, rotation, position, and probably hollowing or holes set in Lychee are not applied, because that scene data cannot be read. Meshes come out as stored, centred on the origin. Copies of a model on a plate may come out only once. Supports that were already part of an imported STL stay in the mesh; `--remove-supports` may help.
 
-# Convert .obj to .stl
-Will convert to text stl; python-stl-cli with a -d factor of 0 can be used to convert to binary stl.
-```bash
-    # install assimp
-    sudo apt update
-    sudo apt install -y assimp-utils libassimp5
-
-    # apply to all .stl files in subfolder
-    find ./ -type f -name "*.obj" -exec assimp export "{}" "{}".stl \;
-```
+`.obj` conversion writes one combined STL per file. Coordinates are kept as stored, with no scaling or rotation. Materials and textures are ignored, so a missing `.mtl` file does not matter. If `X.stl` and `X.obj` are in the same folder, the STL is used and the OBJ is skipped.
 
 # TODO:
     [ ] add tests
